@@ -6,7 +6,7 @@ jobs:
     runs-on: windows-latest
     env:
       VCPKG_INSTALL_DIR: ${{ github.workspace }}\vcpkg\installed\x64-windows-release
-      PY_LIMITED_API: "3.10"
+      PY_LIMITED_API: "3.11"
     defaults:
       run:
         shell: cmd

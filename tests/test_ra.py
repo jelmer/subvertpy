@@ -15,7 +15,7 @@
 
 """Subversion ra library tests."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 
 from subvertpy import (
@@ -119,7 +119,7 @@ class TestRemoteAccess(SubversionTestCase):
         self.ra.change_rev_prop(1, "foo", "bar")
 
     def test_change_rev_prop_svn_date(self):
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         self.do_commit()
         self.ra.change_rev_prop(
             revnum=1,
