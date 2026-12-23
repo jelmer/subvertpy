@@ -63,7 +63,6 @@ authors = [{name = "Jelmer Vernooĳ", email = "jelmer@jelmer.uk"}]
 classifiers = [
     "Development Status :: 4 - Beta",
     "License :: OSI Approved :: GNU General Public License v2 or later (GPLv2+)",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -75,7 +74,7 @@ classifiers = [
 ]
 urls = {Homepage = "https://github.com/jelmer/subvertpy"}
 dynamic = ["version"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [tool.setuptools]
 include-package-data = false

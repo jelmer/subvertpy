@@ -5,7 +5,7 @@ jobs:
     name: subvertpy manylinux abi3 wheel build
     runs-on: ubuntu-latest
     env:
-      PY_LIMITED_API: "3.10"
+      PY_LIMITED_API: "3.11"
     steps:
       - name: Checkout subvertpy code
         uses: actions/checkout@v7
