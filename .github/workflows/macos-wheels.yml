@@ -50,7 +50,7 @@ jobs:
           path: /opt/local/
           key: macports-cache-${{ matrix.config.arch }}-${{ matrix.config.os }}
           restore-keys: macports-cache-${{ matrix.config.arch }}-${{ matrix.config.os }}
-      - name: Install MacPorts and other tools
+      - name: Install MacPorts
         env:
           arch: "${{ matrix.config.arch }}"
         run: |
@@ -62,7 +62,6 @@ jobs:
           else
             source ./macports-ci install --sync=rsync
           fi
-          brew install md5sha1sum rust
       - name: Set macOS deployment target and install MacOSX sdk 11.3
         run: |
           echo 'macosx_deployment_target 11.0' | sudo tee -a /opt/local/etc/macports/macports.conf
@@ -96,7 +95,7 @@ jobs:
       - name: Compute cache key
         id: cache-key
         run: |
-          echo "value=$(find /opt/local/var/macports/software | sha1sum | cut -c1-40)" >> $GITHUB_OUTPUT
+          echo "value=$(find /opt/local/var/macports/software | shasum | cut -c1-40)" >> $GITHUB_OUTPUT
         shell: bash
       - name: Save macports cache
         uses: actions/cache/save@v6
