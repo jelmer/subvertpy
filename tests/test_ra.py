@@ -25,6 +25,7 @@ from unittest import skipUnless
 from subvertpy import (
     NODE_DIR,
     NODE_NONE,
+    RaUuidMismatch,
     SubversionException,
     ra,
 )
@@ -1431,6 +1432,26 @@ class TestRemoteAccessProperties(SubversionTestCase):
         )
         self.assertIsNotNone(ra_ctx)
         del ra_ctx
+
+    def test_constructor_wrong_uuid(self):
+        self.assertRaises(
+            RaUuidMismatch,
+            ra.RemoteAccess,
+            self.repos_url,
+            auth=self.make_auth(),
+            uuid="00000000-0000-0000-0000-000000000000",
+        )
+
+    def test_constructor_client_string_func_raises(self):
+        def client_string_func():
+            raise KeyError("no client string")
+
+        self.assertRaises(
+            KeyError,
+            ra.RemoteAccess,
+            self.repos_url,
+            client_string_func=client_string_func,
+        )
 
     def test_constructor_unknown_argument(self):
         self.assertRaises(TypeError, ra.RemoteAccess, self.repos_url, unknown=1)

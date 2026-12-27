@@ -92,8 +92,8 @@ class RemoteAccess:
     url: str
     busy: bool
 
-    # client_string_func, open_tmp_file_func and uuid are accepted for
-    # compatibility with older subvertpy callers, but have no effect.
+    # open_tmp_file_func is accepted for compatibility with older subvertpy
+    # callers, but Subversion no longer calls it.
     def __init__(
         self,
         url: str,

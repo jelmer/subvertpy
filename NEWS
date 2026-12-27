@@ -5,6 +5,9 @@
   * Do not store parameters that ``Auth.set_parameter`` rejects.
     (Jelmer Vernooĳ)
 
+  * Honour the ``client_string_func`` and ``uuid`` arguments of
+    ``RemoteAccess``. (Jelmer Vernooĳ)
+
   * Honour the ``progress_cb`` and ``config`` arguments of ``RemoteAccess``
     and its ``progress_func`` attribute, and raise ``TypeError`` for unknown
     arguments rather than ignoring them.

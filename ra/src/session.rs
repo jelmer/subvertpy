@@ -247,8 +247,8 @@ impl RemoteAccess {
 
     /// Create a new RA session
     ///
-    /// `client_string_func`, `open_tmp_file_func` and `uuid` are accepted, but
-    /// have no effect.
+    /// `open_tmp_file_func` is accepted for compatibility, but Subversion no
+    /// longer calls it.
     #[new]
     #[pyo3(signature = (url, auth=None, progress_cb=None, config=None, client_string_func=None, open_tmp_file_func=None, uuid=None))]
     fn init(
@@ -260,9 +260,12 @@ impl RemoteAccess {
         open_tmp_file_func: Option<Bound<PyAny>>,
         uuid: Option<&str>,
     ) -> PyResult<Self> {
-        // TODO: pass these on once subversion::ra::Callbacks supports them, and
-        // subversion::ra::Session::open no longer frees the UUID before using it.
-        let _ = (client_string_func, open_tmp_file_func, uuid);
+        let _ = open_tmp_file_func;
+
+        // Subversion only asks for this while opening the session.
+        let client_string: Option<String> = client_string_func
+            .map(|func| func.call0()?.extract())
+            .transpose()?;
 
         let mut config = config.as_ref().map(load_config).transpose()?;
         let progress_func = Arc::new(Mutex::new(progress_cb));
@@ -273,6 +276,9 @@ impl RemoteAccess {
         callbacks_ref.set_progress_func(move |progress, total| {
             report_progress(&session_progress_func, progress, total)
         });
+        if let Some(client_string) = client_string {
+            callbacks_ref.set_client_string_func(move || Ok(client_string.clone()));
+        }
 
         if let Some(ref auth_obj) = auth {
             auth_obj.borrow().with_baton_mut(|baton| {
@@ -284,7 +290,7 @@ impl RemoteAccess {
 
         let url = subversion::uri::canonicalize_uri(url).map_err(|e| svn_err_to_py(e))?;
         let (session, _corrected_url, _repos_root) =
-            subversion::ra::Session::open(&url, None, Some(callbacks_ref), config.as_mut())
+            subversion::ra::Session::open(&url, uuid, Some(callbacks_ref), config.as_mut())
                 .map_err(|e| svn_err_to_py(e))?;
 
         Ok(Self {

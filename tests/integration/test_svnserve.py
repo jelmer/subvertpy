@@ -20,7 +20,7 @@ import shlex
 import subprocess
 from unittest import mock, skipUnless
 
-from subvertpy import client, ra
+from subvertpy import SubversionException, client, ra
 from subvertpy.ra import Auth
 
 # test_ra is imported as a module rather than by name: pulling its test
@@ -188,27 +188,46 @@ class SvnserveConstructorTests(SvnserveTestCase):
             {ValueError}, {call.args[0].exc_type for call in hook.call_args_list}
         )
 
-    @skipUnless(os.name == "posix", "requires a POSIX shell")
-    def test_config(self):
-        """The tunnel command comes from the configuration that is passed in."""
+    def make_tunnel_config(self, command):
+        """Create a configuration that runs a shell command for svn+ssh://."""
         config_dir = os.path.join(self.test_dir, "config")
         os.mkdir(config_dir)
         script = os.path.join(config_dir, "tunnel")
         with open(script, "w") as f:
-            f.write(
-                "#!/bin/sh\n"
-                f"exec {shlex.quote(self.svnserve)} -t -r {shlex.quote(self.root)}"
-                f" --tunnel-user {self.USERNAME}\n"
-            )
+            f.write(f"#!/bin/sh\n{command}\n")
         os.chmod(script, 0o700)
         with open(os.path.join(config_dir, "config"), "w") as f:
             f.write(f"[tunnels]\nssh = {script}\n")
+        return client.get_config(config_dir)
+
+    @skipUnless(os.name == "posix", "requires a POSIX shell")
+    def test_config(self):
+        """The tunnel command comes from the configuration that is passed in."""
+        config = self.make_tunnel_config(
+            f"exec {shlex.quote(self.svnserve)} -t -r {shlex.quote(self.root)}"
+            f" --tunnel-user {self.USERNAME}"
+        )
         session = ra.RemoteAccess(
-            "svn+ssh://localhost/d",
-            auth=self.make_auth(),
-            config=client.get_config(config_dir),
+            "svn+ssh://localhost/d", auth=self.make_auth(), config=config
         )
         self.assertEqual(0, session.get_latest_revnum())
+
+    @skipUnless(os.name == "posix", "requires a POSIX shell")
+    def test_client_string_func(self):
+        greeting = os.path.join(self.test_dir, "greeting")
+        config = self.make_tunnel_config(
+            "printf '( success ( 2 2 ( ) ( edit-pipeline svndiff1 ) ) ) '\n"
+            f"dd bs=4096 count=1 of={shlex.quote(greeting)} 2>/dev/null"
+        )
+        self.assertRaises(
+            SubversionException,
+            ra.RemoteAccess,
+            "svn+ssh://localhost/d",
+            config=config,
+            client_string_func=lambda: "my-client/1.0",
+        )
+        with open(greeting) as f:
+            self.assertIn("my-client/1.0", f.read())
 
 
 class SvnserveEditorTests(SvnserveTestCase, test_ra.TestEditorOperations):
