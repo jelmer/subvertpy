@@ -82,6 +82,7 @@ ERR_BAD_PROPERTY_VALUE = 125005
 ERR_FS_ROOT_DIR = 160021
 ERR_WC_NODE_KIND_CHANGE = 155018
 ERR_WC_UPGRADE_REQUIRED = 155036
+ERR_RA_UUID_MISMATCH = 170009
 ERR_RA_CANNOT_CREATE_SESSION = 170013
 ERR_REPOS_BAD_ARGS = 165002
 
@@ -342,6 +343,10 @@ class WcUpgradeRequired(SubversionException):
     """The working copy needs to be upgraded."""
 
 
+class RaUuidMismatch(SubversionException):
+    """Repository UUID does not match expected UUID."""
+
+
 class RaCannotCreateSession(SubversionException):
     """Can't create session."""
 
@@ -412,6 +417,7 @@ _error_code_to_class: dict[int, type[SubversionException]] = {
     ERR_FS_ROOT_DIR: FsRootDir,
     ERR_WC_NODE_KIND_CHANGE: WcNodeKindChange,
     ERR_WC_UPGRADE_REQUIRED: WcUpgradeRequired,
+    ERR_RA_UUID_MISMATCH: RaUuidMismatch,
     ERR_RA_CANNOT_CREATE_SESSION: RaCannotCreateSession,
     ERR_REPOS_BAD_ARGS: ReposBadArgs,
     ERR_EAI_NONAME: EaiNoname,
