@@ -127,6 +127,19 @@ class TestCyclesCollected(SubversionTestCase):
     def test_remote_access(self):
         self.assertCycleCollected(self.remote_access)
 
+    def test_remote_access_progress_cb(self):
+        self.assertCallbackCollected(
+            lambda callback: ra.RemoteAccess(self.repos_url, progress_cb=callback)
+        )
+
+    def test_remote_access_progress_func(self):
+        def create(callback):
+            session = ra.RemoteAccess(self.repos_url)
+            session.progress_func = callback
+            return session
+
+        self.assertCallbackCollected(create)
+
     def test_log_iterator(self):
         self.assertCycleCollected(
             lambda auth: self.remote_access(auth).iter_log([""], 0, 0)
@@ -1418,6 +1431,12 @@ class TestRemoteAccessProperties(SubversionTestCase):
         )
         self.assertIsNotNone(ra_ctx)
         del ra_ctx
+
+    def test_constructor_unknown_argument(self):
+        self.assertRaises(TypeError, ra.RemoteAccess, self.repos_url, unknown=1)
+
+    def test_constructor_invalid_config(self):
+        self.assertRaises(TypeError, ra.RemoteAccess, self.repos_url, config=1)
 
     def test_constructor_progress_cb(self):
         progress_calls = []

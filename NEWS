@@ -5,6 +5,11 @@
   * Do not store parameters that ``Auth.set_parameter`` rejects.
     (Jelmer Vernooĳ)
 
+  * Honour the ``progress_cb`` and ``config`` arguments of ``RemoteAccess``
+    and its ``progress_func`` attribute, and raise ``TypeError`` for unknown
+    arguments rather than ignoring them.
+    (Jelmer Vernooĳ)
+
   * Support garbage collection in ``Client``, ``Auth``, ``RemoteAccess``
     and the objects that refer to them, so that reference cycles through
     them are freed. (Jelmer Vernooĳ)

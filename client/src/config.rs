@@ -18,6 +18,12 @@ impl Config {
         Ok("<Config>".to_string())
     }
 
+    /// The directory this was loaded from, for use by the other extension modules
+    #[getter]
+    fn _config_dir(&self) -> Option<&std::path::Path> {
+        self.config_dir.as_deref()
+    }
+
     /// Get default ignore patterns
     fn get_default_ignores(&self, py: Python) -> PyResult<Py<PyList>> {
         // Get the builtin default ignores

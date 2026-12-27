@@ -20,6 +20,7 @@ from subvertpy._typing import (
     SslServerTrustPromptCallback,
     UsernamePromptCallback,
 )
+from subvertpy.client import Config
 
 DIRENT_KIND: int
 DIRENT_SIZE: int
@@ -91,18 +92,17 @@ class RemoteAccess:
     url: str
     busy: bool
 
-    # The Rust binding accepts (url, auth=None, **_kwargs) and silently
-    # ignores unknown kwargs for compatibility with older subvertpy
-    # callers, so this signature mirrors that.
+    # client_string_func, open_tmp_file_func and uuid are accepted for
+    # compatibility with older subvertpy callers, but have no effect.
     def __init__(
         self,
         url: str,
         auth: Auth | None = ...,
         progress_cb: ProgressFunc | None = ...,
-        config: object | None = ...,
+        config: Config | None = ...,
         client_string_func: Callable[[], str] | None = ...,
         open_tmp_file_func: OpenTmpFileFunc | None = ...,
-        **kwargs: object,
+        uuid: str | None = ...,
     ) -> None: ...
     def get_uuid(self) -> str: ...
     def get_repos_root(self) -> str: ...
