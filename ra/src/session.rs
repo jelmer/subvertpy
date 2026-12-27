@@ -8,6 +8,7 @@ use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use subvertpy_util::error::svn_err_to_py;
 
 /// Convert a Python depth integer to subversion::Depth
@@ -87,6 +88,25 @@ fn log_entry_to_py(py: Python, log_entry: &subversion::LogEntry) -> PyResult<Py<
         })?;
 
     Ok(tuple.unbind().into_any())
+}
+
+/// A heap-allocated value that can be borrowed as `'static`.
+///
+/// Whoever borrows it has to make sure that the borrow ends before this is
+/// dropped.
+struct Owned<T>(*mut T);
+
+impl<T> Owned<T> {
+    fn new(value: T) -> Self {
+        Self(Box::into_raw(Box::new(value)))
+    }
+}
+
+impl<T> Drop for Owned<T> {
+    fn drop(&mut self) {
+        // Safety: the pointer came from `Box::into_raw` and is only freed here.
+        drop(unsafe { Box::from_raw(self.0) });
+    }
 }
 
 /// Wrapper that lets a `Session` live inside a `Send + Sync` pyclass.
@@ -1056,9 +1076,10 @@ impl RemoteAccess {
 
         let lock_tokens = lock_tokens.unwrap_or_default();
 
-        let callback_obj = callback.map(|c| c.unbind());
+        let callback_obj = callback.map(|c| Arc::new(c.unbind()));
+        let shared_callback = callback_obj.clone();
 
-        let commit_callback = Box::new(
+        let commit_callback = Owned::new(
             move |info: &subversion::CommitInfo| -> Result<(), subversion::Error> {
                 if let Some(ref cb) = callback_obj {
                     Python::attach(|py| {
@@ -1072,10 +1093,9 @@ impl RemoteAccess {
             },
         );
 
-        // Convert to raw pointer so we can reclaim ownership in on_close
-        let commit_callback_ptr = Box::into_raw(commit_callback);
-        // SAFETY: we reclaim this pointer in on_close below
-        let commit_callback_ref: &'static mut _ = unsafe { &mut *commit_callback_ptr };
+        // SAFETY: on_close below keeps the callback until the editor is closed or
+        // dropped
+        let commit_callback_ref: &'static mut _ = unsafe { &mut *commit_callback.0 };
 
         // SAFETY: `slf` is kept alive via PyEditor._parent
         let session_ptr = &mut slf.borrow_mut().session.0 as *mut subversion::ra::Session<'static>;
@@ -1085,17 +1105,18 @@ impl RemoteAccess {
                 .map_err(|e| svn_err_to_py(e))?
         };
 
-        let session_py: Py<RemoteAccess> = slf.clone().unbind();
         let session_parent = slf.clone().unbind().into_any();
         let mut py_editor =
             subvertpy_util::editor::PyEditor::new_with_parent(editor, session_parent);
 
-        py_editor.set_on_close(move || {
-            // SAFETY: reclaim the commit callback allocated above
-            unsafe { drop(Box::from_raw(commit_callback_ptr)) };
-            Python::attach(|py| {
-                session_py.borrow(py).set_busy(false);
-            });
+        py_editor.set_commit_callback(shared_callback);
+        py_editor.set_on_close(move |session| {
+            drop(commit_callback);
+            session
+                .cast::<RemoteAccess>()
+                .expect("the parent is a RemoteAccess")
+                .borrow()
+                .set_busy(false);
         });
 
         Ok(py_editor)

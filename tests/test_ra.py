@@ -138,6 +138,27 @@ class TestCyclesCollected(SubversionTestCase):
 
         self.assertCycleCollected(create)
 
+    def test_open_editor(self):
+        self.assertCycleCollected(
+            lambda auth: self.remote_access(auth).get_commit_editor({"svn:log": b"foo"})
+        )
+
+    def test_open_editor_commit_callback(self):
+        self.assertCallbackCollected(
+            lambda callback: ra.RemoteAccess(self.repos_url).get_commit_editor(
+                {"svn:log": b"foo"}, callback
+            )
+        )
+
+    def test_unclosed_editor_frees_commit_callback(self):
+        def callback(*args):
+            return None
+
+        ref = weakref.ref(callback)
+        ra.RemoteAccess(self.repos_url).get_commit_editor({"svn:log": b"foo"}, callback)
+        del callback
+        self.assertIsNone(ref())
+
     def test_closed_editor(self):
         def create(auth):
             editor = self.remote_access(auth).get_commit_editor({"svn:log": b"foo"})

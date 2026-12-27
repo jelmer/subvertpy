@@ -9,6 +9,9 @@
     and the objects that refer to them, so that reference cycles through
     them are freed. (Jelmer Vernooĳ)
 
+  * Free the commit callback of commit editors that are never closed.
+    (Jelmer Vernooĳ)
+
 0.12.2	2026-11-17
 
  IMPROVEMENTS
