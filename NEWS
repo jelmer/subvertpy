@@ -12,6 +12,9 @@
   * Free the commit callback of commit editors that are never closed.
     (Jelmer Vernooĳ)
 
+  * Free the callbacks of a ``RemoteAccess`` session when it is closed,
+    rather than leaking them. (Jelmer Vernooĳ)
+
 0.12.2	2026-11-17
 
  IMPROVEMENTS

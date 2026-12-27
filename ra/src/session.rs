@@ -120,7 +120,13 @@ impl<T> Drop for Owned<T> {
 /// finalizer (the drop) on a thread other than the one that created the
 /// session; `apr_pool_destroy` tolerates that when the pool is otherwise idle,
 /// which holds at finalization time.
-struct SendSession(subversion::ra::Session<'static>);
+///
+/// The session uses the callbacks until it is closed, so it has to come first:
+/// fields are dropped in declaration order.
+struct SendSession(
+    subversion::ra::Session<'static>,
+    #[allow(dead_code)] Owned<subversion::ra::Callbacks>,
+);
 
 // Safety: see SendSession's documentation. Access to the session is serialized
 // by the GIL (PyO3 hands out references only while it is held), so it is never
@@ -208,11 +214,9 @@ impl RemoteAccess {
         auth: Option<Bound<crate::auth::Auth>>,
         _kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        let callbacks = Box::new(subversion::ra::Callbacks::new().map_err(|e| svn_err_to_py(e))?);
-
-        // Leak the callbacks box to get a 'static reference
-        // This is intentional - the callbacks need to live for the lifetime of the session
-        let callbacks_ref: &'static mut subversion::ra::Callbacks = Box::leak(callbacks);
+        let callbacks = Owned::new(subversion::ra::Callbacks::new().map_err(|e| svn_err_to_py(e))?);
+        // Safety: `callbacks` is stored next to the session, and dropped after it.
+        let callbacks_ref: &'static mut subversion::ra::Callbacks = unsafe { &mut *callbacks.0 };
 
         if let Some(ref auth_obj) = auth {
             auth_obj.borrow().with_baton_mut(|baton| {
@@ -232,7 +236,7 @@ impl RemoteAccess {
         .map_err(|e| svn_err_to_py(e))?;
 
         Ok(Self {
-            session: SendSession(session),
+            session: SendSession(session, callbacks),
             url: url.to_string(),
             busy: std::sync::atomic::AtomicBool::new(false),
             _auth: auth.map(|a| a.unbind().into_any()),
