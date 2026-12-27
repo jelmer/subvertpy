@@ -899,6 +899,13 @@ class AuthTests(TestCase):
         self.assertEqual(("somebody3", 0), next(creds))
         self.assertRaises(StopIteration, next, creds)
 
+    def test_set_rejected_parameter(self):
+        auth = ra.Auth([ra.get_username_provider()])
+        self.assertRaises(ValueError, auth.set_parameter, "svn:auth:unknown", "foo")
+        self.assertIsNone(auth.get_parameter("svn:auth:unknown"))
+        self.assertRaises(TypeError, auth.set_parameter, "svn:auth:username", 42)
+        self.assertIsNone(auth.get_parameter("svn:auth:username"))
+
     def test_set_default_username(self):
         a = ra.Auth([])
         a.set_parameter("svn:auth:username", "foo")
