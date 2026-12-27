@@ -5,12 +5,15 @@
 use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use std::cell::RefCell;
+use std::sync::Arc;
 
 /// Subversion authentication context
 #[pyclass(name = "Auth", unsendable)]
 pub struct Auth {
     baton: Option<RefCell<subversion::auth::AuthBaton>>,
     params: std::collections::HashMap<String, Py<PyAny>>,
+    /// The callbacks of the prompt providers in the baton
+    callbacks: Vec<Arc<Py<PyAny>>>,
 }
 
 const AUTH_BATON_CAPSULE_NAME: &std::ffi::CStr = c"subvertpy._auth_baton";
@@ -69,7 +72,13 @@ where
 #[pymethods]
 impl Auth {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        self.params.values().try_for_each(|value| visit.call(value))
+        for value in self.params.values() {
+            visit.call(value)?;
+        }
+        for callback in &self.callbacks {
+            visit.call(&**callback)?;
+        }
+        Ok(())
     }
 
     /// Create a new auth context
@@ -79,11 +88,16 @@ impl Auth {
             .iter_mut()
             .filter_map(|p| p.borrow_mut().provider.take())
             .collect();
+        let callbacks = providers
+            .iter_mut()
+            .filter_map(|p| p.borrow_mut().callback.take())
+            .collect();
 
         if svn_providers.is_empty() {
             return Ok(Self {
                 baton: None,
                 params: std::collections::HashMap::new(),
+                callbacks,
             });
         }
 
@@ -93,6 +107,7 @@ impl Auth {
         Ok(Self {
             baton: Some(RefCell::new(auth_baton)),
             params: std::collections::HashMap::new(),
+            callbacks,
         })
     }
 
@@ -190,14 +205,24 @@ impl Auth {
 #[pyclass(name = "AuthProvider", unsendable)]
 pub struct AuthProvider {
     pub provider: Option<subversion::auth::AuthProvider>,
+    /// The callback of a prompt provider, shared with its prompt function so
+    /// that the garbage collector can be told about it
+    callback: Option<Arc<Py<PyAny>>>,
 }
 
 #[pymethods]
 impl AuthProvider {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(self.callback.as_deref())
+    }
+
     /// Create a new auth provider (stub - use factory functions instead)
     #[new]
     fn init() -> PyResult<Self> {
-        Ok(Self { provider: None })
+        Ok(Self {
+            provider: None,
+            callback: None,
+        })
     }
 }
 
@@ -357,6 +382,7 @@ pub fn get_simple_provider(_callback: Option<Bound<PyAny>>) -> PyResult<AuthProv
     );
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: None,
     })
 }
 
@@ -366,6 +392,7 @@ pub fn get_username_provider() -> PyResult<AuthProvider> {
     let provider = subversion::auth::get_username_provider();
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: None,
     })
 }
 
@@ -375,6 +402,7 @@ pub fn get_ssl_server_trust_file_provider() -> PyResult<AuthProvider> {
     let provider = subversion::auth::get_ssl_server_trust_file_provider();
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: None,
     })
 }
 
@@ -384,6 +412,7 @@ pub fn get_ssl_client_cert_file_provider() -> PyResult<AuthProvider> {
     let provider = subversion::auth::get_ssl_client_cert_file_provider();
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: None,
     })
 }
 
@@ -398,6 +427,7 @@ pub fn get_ssl_client_cert_pw_file_provider(
     );
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: None,
     })
 }
 
@@ -409,7 +439,10 @@ pub fn get_platform_specific_client_providers() -> PyResult<Vec<AuthProvider>> {
 
     Ok(providers
         .into_iter()
-        .map(|p| AuthProvider { provider: Some(p) })
+        .map(|p| AuthProvider {
+            provider: Some(p),
+            callback: None,
+        })
         .collect())
 }
 
@@ -419,7 +452,8 @@ pub fn get_username_prompt_provider(
     callback: Bound<PyAny>,
     retry_limit: i32,
 ) -> PyResult<AuthProvider> {
-    let py_callback = callback.unbind();
+    let callback = Arc::new(callback.unbind());
+    let py_callback = callback.clone();
 
     let prompt_fn = Box::new(move |realm: &str, may_save: bool| {
         Python::attach(|py| {
@@ -443,6 +477,7 @@ pub fn get_username_prompt_provider(
         subversion::auth::get_username_prompt_provider_boxed(prompt_fn, retry_limit as usize);
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: Some(callback),
     })
 }
 
@@ -452,7 +487,8 @@ pub fn get_simple_prompt_provider(
     callback: Bound<PyAny>,
     retry_limit: i32,
 ) -> PyResult<AuthProvider> {
-    let py_callback = callback.unbind();
+    let callback = Arc::new(callback.unbind());
+    let py_callback = callback.clone();
 
     let prompt_fn = Box::new(
         move |realm: &str,
@@ -484,13 +520,15 @@ pub fn get_simple_prompt_provider(
         subversion::auth::get_simple_prompt_provider_boxed(prompt_fn, retry_limit as usize);
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: Some(callback),
     })
 }
 
 /// Get an SSL server trust prompt provider
 #[pyfunction]
 pub fn get_ssl_server_trust_prompt_provider(callback: Bound<PyAny>) -> PyResult<AuthProvider> {
-    let py_callback = callback.unbind();
+    let callback = Arc::new(callback.unbind());
+    let py_callback = callback.clone();
 
     let prompt_fn = Box::new(
         move |realm: &str,
@@ -543,6 +581,7 @@ pub fn get_ssl_server_trust_prompt_provider(callback: Bound<PyAny>) -> PyResult<
     let provider = subversion::auth::get_ssl_server_trust_prompt_provider_boxed(prompt_fn);
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: Some(callback),
     })
 }
 
@@ -552,7 +591,8 @@ pub fn get_ssl_client_cert_prompt_provider(
     callback: Bound<PyAny>,
     retry_limit: i32,
 ) -> PyResult<AuthProvider> {
-    let py_callback = callback.unbind();
+    let callback = Arc::new(callback.unbind());
+    let py_callback = callback.clone();
 
     let prompt_fn = Box::new(move |realm: &str, may_save: bool| {
         Python::attach(|py| {
@@ -578,6 +618,7 @@ pub fn get_ssl_client_cert_prompt_provider(
     );
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: Some(callback),
     })
 }
 
@@ -587,7 +628,8 @@ pub fn get_ssl_client_cert_pw_prompt_provider(
     callback: Bound<PyAny>,
     retry_limit: i32,
 ) -> PyResult<AuthProvider> {
-    let py_callback = callback.unbind();
+    let callback = Arc::new(callback.unbind());
+    let py_callback = callback.clone();
 
     let prompt_fn = Box::new(move |realm: &str, may_save: bool| {
         Python::attach(|py| {
@@ -613,5 +655,6 @@ pub fn get_ssl_client_cert_pw_prompt_provider(
     );
     Ok(AuthProvider {
         provider: Some(provider),
+        callback: Some(callback),
     })
 }

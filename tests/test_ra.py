@@ -84,6 +84,39 @@ class TestCyclesCollected(SubversionTestCase):
     def test_auth(self):
         self.assertCycleCollected(lambda auth: auth)
 
+    def assertCallbackCollected(self, create):
+        class Owner:
+            def callback(self, *args):
+                return None
+
+        owner = Owner()
+        owner.owned = create(owner.callback)
+        ref = weakref.ref(owner)
+        del owner
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def prompt_providers(self):
+        return [
+            lambda callback: ra.get_simple_prompt_provider(callback, 1),
+            lambda callback: ra.get_username_prompt_provider(callback, 1),
+            ra.get_ssl_server_trust_prompt_provider,
+            lambda callback: ra.get_ssl_client_cert_prompt_provider(callback, 1),
+            lambda callback: ra.get_ssl_client_cert_pw_prompt_provider(callback, 1),
+        ]
+
+    def test_prompt_provider(self):
+        for create in self.prompt_providers():
+            with self.subTest(create=create):
+                self.assertCallbackCollected(create)
+
+    def test_auth_prompt_callback(self):
+        for create in self.prompt_providers():
+            with self.subTest(create=create):
+                self.assertCallbackCollected(
+                    lambda callback, create=create: ra.Auth([create(callback)])
+                )
+
     def test_credentials_iter(self):
         self.assertCycleCollected(
             lambda auth: auth.credentials("svn.username", "realm")
