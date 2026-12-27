@@ -4,6 +4,7 @@
 //! Python API, so they are not condensed into structs.
 #![allow(clippy::too_many_arguments)]
 
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use std::sync::mpsc::{self, Receiver};
@@ -156,6 +157,10 @@ pub struct LogIterator {
 
 #[pymethods]
 impl LogIterator {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self._session)
+    }
+
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
@@ -171,6 +176,10 @@ impl LogIterator {
 
 #[pymethods]
 impl RemoteAccess {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(self._auth.as_ref())
+    }
+
     /// Create a new RA session
     #[new]
     #[pyo3(signature = (url, auth=None, **_kwargs))]

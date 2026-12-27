@@ -4,6 +4,7 @@
 //! Python API, so they are not condensed into structs.
 #![allow(clippy::too_many_arguments)]
 
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use std::sync::mpsc::{self, Receiver};
 
@@ -74,6 +75,13 @@ pub struct Client {
 
 #[pymethods]
 impl Client {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(self.auth.as_ref())?;
+        visit.call(self.log_msg_func.as_ref())?;
+        visit.call(self.notify_func.as_ref())?;
+        visit.call(self.config.as_ref())
+    }
+
     /// Create a new client context
     #[new]
     #[pyo3(signature = (auth=None, config_dir=None, log_msg_func=None, notify_func=None))]

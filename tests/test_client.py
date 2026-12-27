@@ -15,9 +15,11 @@
 
 """Subversion client library tests."""
 
+import gc
 import os
 import shutil
 import tempfile
+import weakref
 from datetime import datetime, timedelta
 from io import BytesIO
 
@@ -41,6 +43,35 @@ class VersionTest(TestCase):
 
     def test_api_version_later_same(self):
         self.assertTrue(client.api_version() <= client.version())
+
+
+class TestClientCyclesCollected(TestCase):
+    """A client must not keep reference cycles through it alive."""
+
+    def assertCycleCollected(self, attribute):
+        class Owner:
+            def callback(self, *args):
+                return None
+
+        owner = Owner()
+        owner.client = client.Client()
+        setattr(owner.client, attribute, owner.callback)
+        ref = weakref.ref(owner)
+        del owner
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_auth(self):
+        self.assertCycleCollected("auth")
+
+    def test_config(self):
+        self.assertCycleCollected("config")
+
+    def test_log_msg_func(self):
+        self.assertCycleCollected("log_msg_func")
+
+    def test_notify_func(self):
+        self.assertCycleCollected("notify_func")
 
 
 class TestClient(SubversionTestCase):

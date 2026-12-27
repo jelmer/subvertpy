@@ -2,6 +2,7 @@
 //!
 //! Shared auth types used by both the `ra` and `client` crates.
 
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use std::cell::RefCell;
 
@@ -67,6 +68,10 @@ where
 
 #[pymethods]
 impl Auth {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        self.params.values().try_for_each(|value| visit.call(value))
+    }
+
     /// Create a new auth context
     #[new]
     fn init(mut providers: Vec<Bound<AuthProvider>>) -> PyResult<Self> {
@@ -272,6 +277,10 @@ impl CredentialsIter {
 
 #[pymethods]
 impl CredentialsIter {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(&self.auth)
+    }
+
     fn __next__(&mut self, py: Python) -> PyResult<Option<Py<PyAny>>> {
         // Subsequent calls: get next credentials from stored state
         if let Some(ref mut state) = self.state {

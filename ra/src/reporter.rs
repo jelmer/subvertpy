@@ -1,5 +1,6 @@
 //! Reporter Python bindings
 
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use subvertpy_util::error::svn_err_to_py;
 
@@ -55,6 +56,10 @@ impl Reporter {
 
 #[pymethods]
 impl Reporter {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(self._session.as_ref())
+    }
+
     /// Set a path
     #[pyo3(signature = (path, revision, start_empty, lock_token=None, depth=None))]
     fn set_path(

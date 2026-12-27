@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::to_revnum;
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use pyo3::Bound;
@@ -70,6 +71,10 @@ impl PyEditor {
 
 #[pymethods]
 impl PyEditor {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(self._parent.as_ref())
+    }
+
     fn set_target_revision(&mut self, _py: Python, revision: Option<i64>) -> PyResult<()> {
         let revnum = revision.and_then(to_revnum);
         self.editor
