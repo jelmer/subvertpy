@@ -5,12 +5,23 @@
   * Do not store parameters that ``Auth.set_parameter`` rejects.
     (Jelmer Vernooĳ)
 
+  * Honour the ``client_string_func`` and ``uuid`` arguments of
+    ``RemoteAccess``. (Jelmer Vernooĳ)
+
+  * Honour the ``progress_cb`` and ``config`` arguments of ``RemoteAccess``
+    and its ``progress_func`` attribute, and raise ``TypeError`` for unknown
+    arguments rather than ignoring them.
+    (Jelmer Vernooĳ)
+
   * Support garbage collection in ``Client``, ``Auth``, ``RemoteAccess``
     and the objects that refer to them, so that reference cycles through
     them are freed. (Jelmer Vernooĳ)
 
   * Free the commit callback of commit editors that are never closed.
     (Jelmer Vernooĳ)
+
+  * Free the callbacks of a ``RemoteAccess`` session when it is closed,
+    rather than leaking them. (Jelmer Vernooĳ)
 
 0.12.2	2026-11-17
 

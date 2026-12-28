@@ -8,7 +8,7 @@ use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use subvertpy_util::error::svn_err_to_py;
 
 /// Convert a Python depth integer to subversion::Depth
@@ -120,7 +120,14 @@ impl<T> Drop for Owned<T> {
 /// finalizer (the drop) on a thread other than the one that created the
 /// session; `apr_pool_destroy` tolerates that when the pool is otherwise idle,
 /// which holds at finalization time.
-struct SendSession(subversion::ra::Session<'static>);
+///
+/// The session uses the callbacks and configuration until it is closed, so it
+/// has to come first: fields are dropped in declaration order.
+struct SendSession(
+    subversion::ra::Session<'static>,
+    #[allow(dead_code)] Owned<subversion::ra::Callbacks>,
+    #[allow(dead_code)] Option<subversion::config::ConfigHash>,
+);
 
 // Safety: see SendSession's documentation. Access to the session is serialized
 // by the GIL (PyO3 hands out references only while it is held), so it is never
@@ -150,6 +157,39 @@ pub struct RemoteAccess {
     busy: std::sync::atomic::AtomicBool,
     /// Keep the Auth object alive so the borrowed auth baton pointer remains valid
     _auth: Option<Py<PyAny>>,
+    /// Shared with the progress callback of the session
+    progress_func: Arc<Mutex<Option<Py<PyAny>>>>,
+}
+
+/// Report progress to a Python callback, if there is one
+fn report_progress(progress_func: &Mutex<Option<Py<PyAny>>>, progress: i64, total: i64) {
+    Python::attach(|py| {
+        // Do not hold the lock during the call, which may set another callback.
+        let callback = progress_func
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|callback| callback.clone_ref(py));
+        if let Some(callback) = callback {
+            // Subversion does not let progress callbacks fail.
+            if let Err(e) = callback.call1(py, (progress, total)) {
+                e.write_unraisable(py, Some(callback.bind(py)));
+            }
+        }
+    });
+}
+
+/// Load the Subversion configuration that a `subvertpy.client.Config` refers to
+///
+/// `Config` is defined in another extension module, so it can not be downcast.
+fn load_config(config: &Bound<PyAny>) -> PyResult<subversion::config::ConfigHash> {
+    let config_dir: Option<std::path::PathBuf> = config
+        .getattr("_config_dir")
+        .map_err(|_| {
+            pyo3::exceptions::PyTypeError::new_err("config must be a subvertpy.client.Config")
+        })?
+        .extract()?;
+    subversion::config::get_config_hash(config_dir.as_deref()).map_err(|e| svn_err_to_py(e))
 }
 
 impl RemoteAccess {
@@ -197,22 +237,48 @@ impl LogIterator {
 #[pymethods]
 impl RemoteAccess {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        visit.call(self._auth.as_ref())
+        visit.call(self._auth.as_ref())?;
+        // Skipping it while it is locked only delays collection.
+        if let Ok(progress_func) = self.progress_func.try_lock() {
+            visit.call(progress_func.as_ref())?;
+        }
+        Ok(())
     }
 
     /// Create a new RA session
+    ///
+    /// `open_tmp_file_func` is accepted for compatibility, but Subversion no
+    /// longer calls it.
     #[new]
-    #[pyo3(signature = (url, auth=None, **_kwargs))]
+    #[pyo3(signature = (url, auth=None, progress_cb=None, config=None, client_string_func=None, open_tmp_file_func=None, uuid=None))]
     fn init(
         url: &str,
         auth: Option<Bound<crate::auth::Auth>>,
-        _kwargs: Option<&Bound<'_, PyDict>>,
+        progress_cb: Option<Py<PyAny>>,
+        config: Option<Bound<PyAny>>,
+        client_string_func: Option<Bound<PyAny>>,
+        open_tmp_file_func: Option<Bound<PyAny>>,
+        uuid: Option<&str>,
     ) -> PyResult<Self> {
-        let callbacks = Box::new(subversion::ra::Callbacks::new().map_err(|e| svn_err_to_py(e))?);
+        let _ = open_tmp_file_func;
 
-        // Leak the callbacks box to get a 'static reference
-        // This is intentional - the callbacks need to live for the lifetime of the session
-        let callbacks_ref: &'static mut subversion::ra::Callbacks = Box::leak(callbacks);
+        // Subversion only asks for this while opening the session.
+        let client_string: Option<String> = client_string_func
+            .map(|func| func.call0()?.extract())
+            .transpose()?;
+
+        let mut config = config.as_ref().map(load_config).transpose()?;
+        let progress_func = Arc::new(Mutex::new(progress_cb));
+        let callbacks = Owned::new(subversion::ra::Callbacks::new().map_err(|e| svn_err_to_py(e))?);
+        // Safety: `callbacks` is stored next to the session, and dropped after it.
+        let callbacks_ref: &'static mut subversion::ra::Callbacks = unsafe { &mut *callbacks.0 };
+        let session_progress_func = progress_func.clone();
+        callbacks_ref.set_progress_func(move |progress, total| {
+            report_progress(&session_progress_func, progress, total)
+        });
+        if let Some(client_string) = client_string {
+            callbacks_ref.set_client_string_func(move || Ok(client_string.clone()));
+        }
 
         if let Some(ref auth_obj) = auth {
             auth_obj.borrow().with_baton_mut(|baton| {
@@ -223,19 +289,16 @@ impl RemoteAccess {
         }
 
         let url = subversion::uri::canonicalize_uri(url).map_err(|e| svn_err_to_py(e))?;
-        let (session, _corrected_url, _repos_root) = subversion::ra::Session::open(
-            &url,
-            None, // config_dir
-            Some(callbacks_ref),
-            None, // config
-        )
-        .map_err(|e| svn_err_to_py(e))?;
+        let (session, _corrected_url, _repos_root) =
+            subversion::ra::Session::open(&url, uuid, Some(callbacks_ref), config.as_mut())
+                .map_err(|e| svn_err_to_py(e))?;
 
         Ok(Self {
-            session: SendSession(session),
+            session: SendSession(session, callbacks, config),
             url: url.to_string(),
             busy: std::sync::atomic::AtomicBool::new(false),
             _auth: auth.map(|a| a.unbind().into_any()),
+            progress_func,
         })
     }
 
@@ -810,11 +873,15 @@ impl RemoteAccess {
         let (sender, receiver) = mpsc::channel();
 
         let mut binding = slf.borrow_mut();
-        let iter = binding
-            .session
-            .iter_logs(&path_refs, start_rev, end_rev, &options);
+        let session = &mut binding.session;
+        // Subversion runs on another thread here, and may call back into Python.
+        let entries: Vec<_> = py.detach(|| {
+            session
+                .iter_logs(&path_refs, start_rev, end_rev, &options)
+                .collect()
+        });
 
-        for result in iter {
+        for result in entries {
             match result {
                 Ok(entry) => {
                     let py_entry = log_entry_to_py(py, &entry)?;
@@ -1478,10 +1545,8 @@ impl RemoteAccess {
 
     /// Set the progress callback function
     #[setter]
-    fn set_progress_func(&mut self, _callback: Bound<pyo3::PyAny>) -> PyResult<()> {
-        // The progress_func needs to be set on the Callbacks object before session creation.
-        // Since the session is already created, we cannot easily set it retroactively
-        // in the current architecture. Accept the setter silently for compatibility.
-        Ok(())
+    fn set_progress_func(&self, callback: Option<Py<PyAny>>) {
+        // The old callback is dropped after the lock has been released.
+        let _old = std::mem::replace(&mut *self.progress_func.lock().unwrap(), callback);
     }
 }

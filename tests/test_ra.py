@@ -16,13 +16,16 @@
 """Subversion ra library tests."""
 
 import gc
+import os
 import weakref
 from datetime import UTC, datetime
 from io import BytesIO
+from unittest import skipUnless
 
 from subvertpy import (
     NODE_DIR,
     NODE_NONE,
+    RaUuidMismatch,
     SubversionException,
     ra,
 )
@@ -125,6 +128,19 @@ class TestCyclesCollected(SubversionTestCase):
     def test_remote_access(self):
         self.assertCycleCollected(self.remote_access)
 
+    def test_remote_access_progress_cb(self):
+        self.assertCallbackCollected(
+            lambda callback: ra.RemoteAccess(self.repos_url, progress_cb=callback)
+        )
+
+    def test_remote_access_progress_func(self):
+        def create(callback):
+            session = ra.RemoteAccess(self.repos_url)
+            session.progress_func = callback
+            return session
+
+        self.assertCallbackCollected(create)
+
     def test_log_iterator(self):
         self.assertCycleCollected(
             lambda auth: self.remote_access(auth).iter_log([""], 0, 0)
@@ -166,6 +182,26 @@ class TestCyclesCollected(SubversionTestCase):
             return editor
 
         self.assertCycleCollected(create)
+
+
+class TestRemoteAccessMemory(SubversionTestCase):
+    @staticmethod
+    def resident_kb():
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") // 1024
+
+    @skipUnless(os.path.exists("/proc/self/statm"), "requires /proc")
+    def test_closed_sessions_are_freed(self):
+        repos_url = self.make_repository("d")
+
+        def open_sessions(count):
+            for _ in range(count):
+                ra.RemoteAccess(repos_url)
+
+        open_sessions(100)
+        before = self.resident_kb()
+        open_sessions(400)
+        self.assertLess(self.resident_kb() - before, 800)
 
 
 class TestRemoteAccess(SubversionTestCase):
@@ -1396,6 +1432,32 @@ class TestRemoteAccessProperties(SubversionTestCase):
         )
         self.assertIsNotNone(ra_ctx)
         del ra_ctx
+
+    def test_constructor_wrong_uuid(self):
+        self.assertRaises(
+            RaUuidMismatch,
+            ra.RemoteAccess,
+            self.repos_url,
+            auth=self.make_auth(),
+            uuid="00000000-0000-0000-0000-000000000000",
+        )
+
+    def test_constructor_client_string_func_raises(self):
+        def client_string_func():
+            raise KeyError("no client string")
+
+        self.assertRaises(
+            KeyError,
+            ra.RemoteAccess,
+            self.repos_url,
+            client_string_func=client_string_func,
+        )
+
+    def test_constructor_unknown_argument(self):
+        self.assertRaises(TypeError, ra.RemoteAccess, self.repos_url, unknown=1)
+
+    def test_constructor_invalid_config(self):
+        self.assertRaises(TypeError, ra.RemoteAccess, self.repos_url, config=1)
 
     def test_constructor_progress_cb(self):
         progress_calls = []
