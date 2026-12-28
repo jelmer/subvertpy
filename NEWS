@@ -1,3 +1,10 @@
+0.12.3	UNRELEASED
+
+ BUG FIXES
+
+  * Do not store parameters that ``Auth.set_parameter`` rejects.
+    (Jelmer Vernooĳ)
+
 0.12.2	2026-11-17
 
  IMPROVEMENTS

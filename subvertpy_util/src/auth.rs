@@ -93,8 +93,6 @@ impl Auth {
 
     /// Set an auth parameter
     fn set_parameter(&mut self, name: &str, value: Bound<PyAny>) -> PyResult<()> {
-        self.params.insert(name.to_string(), value.clone().unbind());
-
         if let Some(ref baton_cell) = self.baton {
             let mut baton = baton_cell.borrow_mut();
             match name {
@@ -125,6 +123,7 @@ impl Auth {
             }
         }
 
+        self.params.insert(name.to_string(), value.unbind());
         Ok(())
     }
 
