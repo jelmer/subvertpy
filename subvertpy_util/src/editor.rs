@@ -6,8 +6,10 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::to_revnum;
+use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use pyo3::Bound;
@@ -15,6 +17,8 @@ use subversion::delta::{
     DirectoryEditor, Editor, FileEditor, TxDeltaWindow, WrapDirectoryEditor, WrapEditor,
     WrapFileEditor, WrapTxdeltaWindowHandler,
 };
+
+type OnClose = Box<dyn FnOnce(&Bound<PyAny>)>;
 
 /// Python-callable editor that wraps a Rust Editor implementation
 #[pyclass(name = "Editor", unsendable)]
@@ -25,8 +29,11 @@ pub struct PyEditor {
     _parent: Option<Py<PyAny>>,
     /// Whether the editor has been closed
     closed: bool,
-    /// Callback to invoke when editor is closed/aborted
-    on_close: Option<Box<dyn FnOnce()>>,
+    /// Callback to invoke with the parent when editor is closed/aborted
+    on_close: Option<OnClose>,
+    /// Called on commit, shared with the underlying editor so that the garbage
+    /// collector can be told about it
+    commit_callback: Option<Arc<Py<PyAny>>>,
 }
 
 impl PyEditor {
@@ -45,6 +52,7 @@ impl PyEditor {
             _parent: None,
             closed: false,
             on_close: None,
+            commit_callback: None,
         }
     }
 
@@ -56,20 +64,43 @@ impl PyEditor {
             _parent: Some(parent),
             closed: false,
             on_close: None,
+            commit_callback: None,
         }
     }
 
-    /// Set a callback to be invoked when the editor is closed or aborted
+    /// Set a callback to be invoked with the parent when the editor is closed
+    /// or aborted
+    ///
+    /// The garbage collector can not see any Python objects that it captures.
     pub fn set_on_close<F>(&mut self, callback: F)
     where
-        F: FnOnce() + 'static,
+        F: FnOnce(&Bound<PyAny>) + 'static,
     {
         self.on_close = Some(Box::new(callback));
+    }
+
+    /// Set the commit callback that the underlying editor calls
+    pub fn set_commit_callback(&mut self, callback: Option<Arc<Py<PyAny>>>) {
+        self.commit_callback = callback;
+    }
+
+    fn finish(&mut self, py: Python) {
+        self.closed = true;
+        self.commit_callback = None;
+        if let Some(callback) = self.on_close.take() {
+            let parent = self._parent.as_ref().expect("on_close needs a parent");
+            callback(parent.bind(py));
+        }
     }
 }
 
 #[pymethods]
 impl PyEditor {
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        visit.call(self._parent.as_ref())?;
+        visit.call(self.commit_callback.as_deref())
+    }
+
     fn set_target_revision(&mut self, _py: Python, revision: Option<i64>) -> PyResult<()> {
         let revnum = revision.and_then(to_revnum);
         self.editor
@@ -100,7 +131,7 @@ impl PyEditor {
         })
     }
 
-    fn close(&mut self, _py: Python) -> PyResult<()> {
+    fn close(&mut self, py: Python) -> PyResult<()> {
         if self.closed {
             return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
                 "Editor already closed",
@@ -115,15 +146,12 @@ impl PyEditor {
         // The edit is over either way: mark closed and release resources (e.g.
         // the session busy flag) even if close itself failed, otherwise the
         // session stays permanently busy.
-        self.closed = true;
-        if let Some(callback) = self.on_close.take() {
-            callback();
-        }
+        self.finish(py);
 
         result
     }
 
-    fn abort(&mut self, _py: Python) -> PyResult<()> {
+    fn abort(&mut self, py: Python) -> PyResult<()> {
         if self.closed {
             return Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
                 "Editor already closed",
@@ -135,10 +163,7 @@ impl PyEditor {
             .abort()
             .map_err(|e| crate::error::svn_err_to_py(e));
 
-        self.closed = true;
-        if let Some(callback) = self.on_close.take() {
-            callback();
-        }
+        self.finish(py);
 
         result
     }

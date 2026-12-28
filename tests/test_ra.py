@@ -15,6 +15,8 @@
 
 """Subversion ra library tests."""
 
+import gc
+import weakref
 from datetime import UTC, datetime
 from io import BytesIO
 
@@ -54,6 +56,116 @@ class TestRemoteAccessUnknown(TestCase):
         self.assertIn("http", ra.url_handlers)
         self.assertIn("https", ra.url_handlers)
         self.assertIn("file", ra.url_handlers)
+
+
+class TestCyclesCollected(SubversionTestCase):
+    """Reference cycles through the Rust classes must not be kept alive."""
+
+    def setUp(self):
+        super().setUp()
+        self.repos_url = self.make_repository("d")
+
+    def assertCycleCollected(self, create):
+        class Username(str):
+            pass
+
+        username = Username("joe")
+        auth = ra.Auth([ra.get_username_provider()])
+        auth.set_parameter("svn:auth:username", username)
+        username.owned = create(auth)
+        ref = weakref.ref(username)
+        del auth, username
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def remote_access(self, auth):
+        return ra.RemoteAccess(self.repos_url, auth=auth)
+
+    def test_auth(self):
+        self.assertCycleCollected(lambda auth: auth)
+
+    def assertCallbackCollected(self, create):
+        class Owner:
+            def callback(self, *args):
+                return None
+
+        owner = Owner()
+        owner.owned = create(owner.callback)
+        ref = weakref.ref(owner)
+        del owner
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def prompt_providers(self):
+        return [
+            lambda callback: ra.get_simple_prompt_provider(callback, 1),
+            lambda callback: ra.get_username_prompt_provider(callback, 1),
+            ra.get_ssl_server_trust_prompt_provider,
+            lambda callback: ra.get_ssl_client_cert_prompt_provider(callback, 1),
+            lambda callback: ra.get_ssl_client_cert_pw_prompt_provider(callback, 1),
+        ]
+
+    def test_prompt_provider(self):
+        for create in self.prompt_providers():
+            with self.subTest(create=create):
+                self.assertCallbackCollected(create)
+
+    def test_auth_prompt_callback(self):
+        for create in self.prompt_providers():
+            with self.subTest(create=create):
+                self.assertCallbackCollected(
+                    lambda callback, create=create: ra.Auth([create(callback)])
+                )
+
+    def test_credentials_iter(self):
+        self.assertCycleCollected(
+            lambda auth: auth.credentials("svn.username", "realm")
+        )
+
+    def test_remote_access(self):
+        self.assertCycleCollected(self.remote_access)
+
+    def test_log_iterator(self):
+        self.assertCycleCollected(
+            lambda auth: self.remote_access(auth).iter_log([""], 0, 0)
+        )
+
+    def test_reporter(self):
+        def create(auth):
+            reporter = self.remote_access(auth).do_update(0, "", True, object())
+            reporter.abort()
+            return reporter
+
+        self.assertCycleCollected(create)
+
+    def test_open_editor(self):
+        self.assertCycleCollected(
+            lambda auth: self.remote_access(auth).get_commit_editor({"svn:log": b"foo"})
+        )
+
+    def test_open_editor_commit_callback(self):
+        self.assertCallbackCollected(
+            lambda callback: ra.RemoteAccess(self.repos_url).get_commit_editor(
+                {"svn:log": b"foo"}, callback
+            )
+        )
+
+    def test_unclosed_editor_frees_commit_callback(self):
+        def callback(*args):
+            return None
+
+        ref = weakref.ref(callback)
+        ra.RemoteAccess(self.repos_url).get_commit_editor({"svn:log": b"foo"}, callback)
+        del callback
+        self.assertIsNone(ref())
+
+    def test_closed_editor(self):
+        def create(auth):
+            editor = self.remote_access(auth).get_commit_editor({"svn:log": b"foo"})
+            editor.abort()
+            return editor
+
+        self.assertCycleCollected(create)
 
 
 class TestRemoteAccess(SubversionTestCase):
