@@ -20,7 +20,7 @@ jobs:
         run: |
           echo "CIBW_BUILD=cp${pyVer/./}-manylinux_x86_64" >> $GITHUB_ENV
       - name: Build subvertpy wheel with cibuildwheel
-        uses: pypa/cibuildwheel@v4.3.5
+        uses: pypa/cibuildwheel@v4.4.0
         with:
           output-dir: wheelhouse
         env:
