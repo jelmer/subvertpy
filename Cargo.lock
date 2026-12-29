@@ -482,9 +482,9 @@ checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
 
 [[package]]
 name = "subversion"
-version = "0.1.13"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "373d599e7b3e8e4d625b3f5e35a7a47680229088ea4b0dc3e0cf18c8a63247cb"
+checksum = "293f72de564787eafb4e9ad8750f89b04ab0ede6e8fd17f1da5091fcbd215af7"
 dependencies = [
  "apr",
  "apr-sys",
