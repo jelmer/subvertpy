@@ -1,4 +1,9 @@
-0.12.3	UNRELEASED
+0.12.3	2026-12-29
+
+ IMPROVEMENTS
+
+  * Drop support for Python 3.10 and add support for Python 3.15.
+    (Jelmer Vernooĳ)
 
  BUG FIXES
 
