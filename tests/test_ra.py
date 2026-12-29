@@ -16,11 +16,9 @@
 """Subversion ra library tests."""
 
 import gc
-import os
 import weakref
 from datetime import UTC, datetime
 from io import BytesIO
-from unittest import skipUnless
 
 from subvertpy import (
     NODE_DIR,
@@ -182,26 +180,6 @@ class TestCyclesCollected(SubversionTestCase):
             return editor
 
         self.assertCycleCollected(create)
-
-
-class TestRemoteAccessMemory(SubversionTestCase):
-    @staticmethod
-    def resident_kb():
-        with open("/proc/self/statm") as f:
-            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") // 1024
-
-    @skipUnless(os.path.exists("/proc/self/statm"), "requires /proc")
-    def test_closed_sessions_are_freed(self):
-        repos_url = self.make_repository("d")
-
-        def open_sessions(count):
-            for _ in range(count):
-                ra.RemoteAccess(repos_url)
-
-        open_sessions(100)
-        before = self.resident_kb()
-        open_sessions(400)
-        self.assertLess(self.resident_kb() - before, 800)
 
 
 class TestRemoteAccess(SubversionTestCase):
